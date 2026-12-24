@@ -1,0 +1,122 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0d0a24;--card:#1a1540;--line:#322a6b;--tx:#f3f1ff;--mu:#a49fce;--up:#35e0b0;--dn:#ff6b8b;--gold:#ffcb47;--hot:#ff3fd4}
+body{margin:0;background:radial-gradient(120% 55% at 50% 0,#31207a,var(--bg) 70%) fixed var(--bg);color:var(--tx);font:15px system-ui,sans-serif;padding:14px}
+h1{margin:4px 0 12px;font-size:28px;font-weight:800;letter-spacing:-.5px}
+button{border:1px solid var(--line);background:var(--card);color:var(--mu);padding:9px 0;border-radius:12px;font:inherit;flex:1}
+button.on{background:linear-gradient(135deg,#ffcb47,#ff8a3d);color:#1a1030;border-color:transparent;font-weight:700}
+.bar{display:flex;gap:8px;margin-bottom:8px}
+.r{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:8px 0}
+.r b{display:block;font-size:16px}.mu{color:var(--mu);font-size:13px}.up{color:var(--up)}.dn{color:var(--dn)}
+.pump{border:2px solid var(--hot);background:linear-gradient(120deg,#5a1466,#2b1656);box-shadow:0 0 18px #ff3fd477;animation:g 1.6s ease-in-out infinite alternate}
+@keyframes g{to{box-shadow:0 0 28px #ff3fd4cc}}@media(prefers-reduced-motion:reduce){.pump{animation:none}}
+.tag{display:inline-block;background:var(--hot);color:#fff;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:700;margin-top:4px}
+.s{min-width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:18px;border:3px solid currentColor}
+input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:10px;background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:10px;font:inherit}label{flex:1}h3{margin:18px 0 6px}.n{text-align:right;margin-left:auto}a{color:var(--tx);text-decoration:none}canvas{width:100%;height:300px;background:var(--card);border-radius:16px}
+</style></head><body>
+<h1>Kripto Analiz</h1><div id="tabs"></div><p class="mu" id="st"></p><div id="v"></div>
+<p class="mu">Puanlar ve pump sinyali yükselme garantisi ya da olasılığı değildir. Haber puanı başlıklardaki kelimelerden otomatik hesaplanır, yanılabilir. Yatırım tavsiyesi değildir.</p>
+<script>
+const API='https://fapi.binance.com/fapi/v1/',$=i=>document.getElementById(i);
+const FEEDS=['https://cointelegraph.com/rss','https://www.coindesk.com/arc/outboundfeeds/rss/','https://decrypt.co/feed'];
+const NAMES={BTC:'Bitcoin',ETH:'Ethereum|Ether',SOL:'Solana',XRP:'Ripple',BNB:'Binance Coin',DOGE:'Dogecoin',ADA:'Cardano',AVAX:'Avalanche',LINK:'Chainlink',SUI:'Sui',PEPE:'Pepe',LTC:'Litecoin',DOT:'Polkadot',TRX:'Tron',SHIB:'Shiba',UNI:'Uniswap',NEAR:'Near Protocol',APT:'Aptos',ARB:'Arbitrum',ZEC:'Zcash',HYPE:'Hyperliquid',TON:'Toncoin',BCH:'Bitcoin Cash',AAVE:'Aave',ENA:'Ethena',WLD:'Worldcoin',TAO:'Bittensor'};
+const GOOD=/\b(surg\w*|rall\w*|soar\w*|jump\w*|gain\w*|bullish|approv\w*|adopt\w*|partner\w*|launch\w*|upgrade\w*|inflows?|record|breakout|buys?|listing|rebound\w*)\b/gi;
+const BAD=/\b(crash\w*|plung\w*|drop\w*|fall\w*|slump\w*|bearish|hack\w*|exploit\w*|lawsuit|sues?|ban(s|ned)?|outflows?|liquidat\w*|scam|fraud|delist\w*|sell-?off|dump\w*)\b/gi;
+let tf='15m',sym=null,page='coin',coins=null,run=0,news=[],newsAt=0,busy=0;
+async function fetchT(u,tries=3){
+ for(let i=1;;i++){const c=new AbortController(),t=setTimeout(()=>c.abort(),9000);
+  try{const r=await fetch(u,{signal:c.signal});if(r.status==429||r.status==418)tries=i;if(!r.ok)throw Error('HTTP '+r.status);return await r.text()}
+  catch(e){if(i>=tries)throw e;await new Promise(f=>setTimeout(f,700*i))}finally{clearTimeout(t)}}}
+const get=async u=>JSON.parse(await fetchT(API+u));
+const esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+async function loadNews(){
+ if(Date.now()-newsAt<300000)return;
+ const res=await Promise.allSettled(FEEDS.map(async u=>{const x=new DOMParser().parseFromString(await fetchT(u,2),'text/xml');
+  return[...x.querySelectorAll('item')].slice(0,30).map(i=>{const q=n=>i.querySelector(n)?.textContent.trim()||'',title=q('title'),text=title+' '+q('description').replace(/<[^>]*>/g,' ');
+   const p=(title.match(GOOD)||[]).length-(title.match(BAD)||[]).length;
+   return{title,text,link:q('link'),time:Date.parse(q('pubDate'))||0,p:Math.max(-2,Math.min(2,p)),src:new URL(u).hostname.replace('www.','')}})}));
+ const all=res.flatMap(r=>r.value||[]).filter(n=>Date.now()-n.time<172800000);
+ if(res.some(r=>r.value)){news=all.sort((a,b)=>b.time-a.time);newsAt=Date.now()}}
+const base=s=>s.replace(/USDT$/,'').replace(/^1000+/,'');
+function newsFor(s){const b=base(s),t=new RegExp('(^|[^A-Za-z0-9])\\$?'+b+'($|[^A-Za-z0-9])'),n=NAMES[b]&&new RegExp('\\b('+NAMES[b]+')\\b');
+ const list=news.filter(x=>(b.length>2&&t.test(x.text))||(n&&n.test(x.text)));
+ return{list,score:list.length?Math.round(50*list.reduce((a,x)=>a+x.p,0)/list.length):null}}
+let cap=100,risk=1,last=null;
+function atr(d){const n=d.length;let t=0;for(let i=n-14;i<n;i++){const h=+d[i][2],l=+d[i][3],p=+d[i-1][4];t+=Math.max(h-l,Math.abs(h-p),Math.abs(l-p))}return t/14}
+function backtest(k){let n=0,win=0,sum=0;
+ for(let i=200;i<k.length-2;i++){if(analyze(k.slice(i-199,i+2)).score<60)continue;
+  const d=atr(k.slice(i-20,i+1)),en=+k[i+1][1],st=en-1.5*d,tp=en+3*d;let ex=null,j=i+1;
+  for(;j<k.length-1;j++){if(+k[j][3]<=st){ex=Math.min(st,+k[j][1]);break}if(+k[j][2]>=tp){ex=tp;break}if(j-i>=24){ex=+k[j][4];break}}
+  if(ex===null||!d)break;const r=(ex-en-en*0.001)/(1.5*d);n++;sum+=r;if(r>0)win++;i=j}
+ return{n,win,avg:n?sum/n:0,sum}}
+const btcUp=async()=>{const c=(await get('klines?symbol=BTCUSDT&interval=4h&limit=200')).slice(0,-1).map(x=>+x[4]),n=c.length-1;return c[n]>ema(c,50)[n]&&ema(c,20)[n]>ema(c,50)[n]};
+const fmt=v=>+v.toPrecision(5),row=(t,sub,val,c='')=>`<div class="r"><span><b>${t}</b><span class="mu">${sub}</span></span><b class="n ${c}">${val}</b></div>`;
+function plan(){if(!last||!$('plan'))return;const{price,d}=last,dist=1.5*d/price,loss=cap*risk/100,size=Math.min(loss/(dist+0.001),cap*3);
+ $('plan').innerHTML=row('Giriş','Güncel fiyat',fmt(price))+row('Zarar durdur','Bu fiyata inerse çık',fmt(price-1.5*d),'dn')+row('Kâr al','Hedef',fmt(price+3*d),'up')+row('Pozisyon büyüklüğü','Kaldıraç dahil toplam, USDT',size.toFixed(1))+row('Durdurda kayıp','Komisyon dahil, fiyat atlarsa daha fazla',(size*(dist+0.001)).toFixed(2)+' USDT','dn')}
+function setNum(w,v){v=parseFloat(String(v).replace(',','.'));if(!(v>0))return;if(w=='c')cap=v;else risk=Math.min(v,2);plan()}
+const sign=v=>v==null?'yok':(v>0?'+':'')+v,ncls=v=>v>0?'up':v<0?'dn':'mu';
+function ema(a,n){let k=2/(n+1),e=a[0];return a.map(x=>e=x*k+e*(1-k))}
+function rsi(c,n=14){let g=0,l=0;for(let i=1;i<c.length;i++){let d=c[i]-c[i-1],u=Math.max(d,0),w=Math.max(-d,0);if(i<=n){g+=u/n;l+=w/n}else{g=(g*(n-1)+u)/n;l=(l*(n-1)+w)/n}}return g+l?100*g/(g+l):50}
+function pumpOf(k){const n=k.length-1,avg=k.slice(n-22,n-2).reduce((a,x)=>a+ +x[5],0)/20;
+ const vr=avg?Math.max(+k[n][5],+k[n-1][5])/avg:0,ch=100*(k[n][4]/k[n-3][4]-1),top=Math.max(...k.slice(n-22,n-2).map(x=>+x[2]));
+ const brk=+k[n][4]>top,need={'15m':2,'1h':4,'4h':7}[tf];
+ return{on:vr>=2.5&&ch>=need&&brk,vr,ch}}
+function analyze(k){
+ const c=k.slice(0,-1).map(x=>+x[4]),v=k.slice(0,-1).map(x=>+x[5]),n=c.length-1;
+ const e20=ema(c,20),e50=ema(c,50),a=ema(c,12),b=ema(c,26),m=a.map((x,i)=>x-b[i]),s=ema(m,9),h=m[n]-s[n],hp=m[n-1]-s[n-1],R=rsi(c);
+ const va=v.slice(-21,-1).reduce((x,y)=>x+y,0)/20,vr=va?v[n]/va:1,green=c[n]>c[n-1];
+ const items=[['Trend (EMA20 / EMA50)',e20[n]>e50[n]?25:0,25,e20[n]>e50[n]?'Yukarı':'Aşağı'],
+  ['Fiyat / EMA20',c[n]>e20[n]?20:0,20,c[n]>e20[n]?'Ortalamanın üstünde':'Ortalamanın altında'],
+  ['MACD ivmesi',(h>0?15:0)+(h>hp?10:0),25,(h>0?'Pozitif':'Negatif')+(h>hp?', güçleniyor':', zayıflıyor')],
+  ['RSI',R>70?5:R>=50?20:R>=30?8:10,20,R.toFixed(0)+(R>70?' aşırı alım':R<30?' aşırı satım':'')],
+  ['Hacim',vr>1.2&&green?10:green?5:0,10,'Ortalamanın '+vr.toFixed(1)+' katı']];
+ return{items,score:items.reduce((x,i)=>x+i[1],0),pump:pumpOf(k),e20:ema(k.map(x=>+x[4]),20),e50:ema(k.map(x=>+x[4]),50)}}
+const cls=s=>s==null?'mu':s>=60?'up':s<=40?'dn':'mu';
+async function loadCoins(){
+ if(!coins){const x=await get('exchangeInfo');coins=new Set(x.symbols.filter(s=>s.status=='TRADING'&&s.contractType=='PERPETUAL'&&s.quoteAsset=='USDT'&&(!s.underlyingType||s.underlyingType=='COIN')).map(s=>s.symbol))}
+ return(await get('ticker/24hr')).filter(t=>coins.has(t.symbol)).sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,20)}
+function chart(k,a){
+ const cv=document.querySelector('canvas'),W=cv.width=cv.clientWidth*2,H=cv.height=600,g=cv.getContext('2d'),d=k.slice(-60),o=k.length-d.length;
+ const hi=Math.max(...d.map(x=>+x[2])),lo=Math.min(...d.map(x=>+x[3])),y=p=>30+(hi-p)/(hi-lo||1)*(H-60),w=W/d.length;
+ d.forEach((x,i)=>{g.fillStyle=g.strokeStyle=+x[4]>=+x[1]?'#35e0b0':'#ff6b8b';let m=i*w+w/2;g.lineWidth=2;g.beginPath();g.moveTo(m,y(+x[2]));g.lineTo(m,y(+x[3]));g.stroke();g.fillRect(i*w+2,Math.min(y(+x[1]),y(+x[4])),w-4,Math.max(2,Math.abs(y(+x[1])-y(+x[4]))))});
+ [[a.e20,'#ffcb47'],[a.e50,'#8ab4ff']].forEach(([e,col])=>{g.strokeStyle=col;g.lineWidth=3;g.beginPath();d.forEach((x,i)=>g[i?'lineTo':'moveTo'](i*w+w/2,y(e[o+i])));g.stroke()});
+ g.fillStyle='#a49fce';g.font='22px sans-serif';g.fillText(hi,10,22);g.fillText(lo,10,H-8)}
+const card=n=>`<a class="r" href="${esc(/^https:/.test(n.link)?n.link:'#')}"><span>${esc(n.title)}<br><span class="mu">${n.src}, ${new Date(n.time).toLocaleString('tr-TR')}</span></span><b class="${ncls(n.p)}">${sign(n.p*50)}</b></a>`;
+const btn=(on,label,act)=>`<button class="${on?'on':''}" onclick="${act}">${label}</button>`;
+function tabs(){$('tabs').innerHTML='<div class="bar">'+(sym?btn(0,'Geri','go(null)'):btn(page=='coin','Coinler',"setPage('coin')")+btn(page=='news','Haberler',"setPage('news')"))+'</div>'+(page=='news'&&!sym?'':'<div class="bar">'+[['15m','15 dk'],['1h','1 saat'],['4h','4 saat']].map(([t,l])=>btn(t==tf,l,`setTf('${t}')`)).join('')+'</div>')}
+async function show(){
+ const id=++run;busy=id;tabs();$('st').textContent='Yükleniyor…';
+ const nw=loadNews().catch(()=>{});
+ try{let note='';
+  if(sym){const S=sym,q='symbol='+S;
+   const[k,fr,oi,btc,...mt]=await Promise.all([get(`klines?${q}&interval=${tf}&limit=1000`),get('premiumIndex?'+q).catch(()=>null),
+    fetchT(`https://fapi.binance.com/futures/data/openInterestHist?${q}&period=1h&limit=25`).then(JSON.parse).catch(()=>null),btcUp().catch(()=>null),
+    ...['15m','1h','4h'].map(t=>get(`klines?${q}&interval=${t}&limit=200`).then(x=>x.length<60?null:analyze(x).score).catch(()=>null))]);
+   await nw;if(id!=run)return;
+   if(k.length<60){$('v').innerHTML='';$('st').textContent='Bu coin için yeterli veri yok.';return}
+   const a=analyze(k.slice(-200)),h=newsFor(S),bt=backtest(k),price=+k.at(-1)[4],f=fr?100*fr.lastFundingRate:null,
+    o=oi&&oi.length>1?100*(oi.at(-1).sumOpenInterest/oi[0].sumOpenInterest-1):null;
+   last={price,d:atr(k.slice(0,-1))};
+   const checks=[[a.score>=60,'Seçili süre puanı 60 altında'],[mt.every(x=>x>=60),'15 dk, 1 saat, 4 saat aynı yönde değil'],[btc===true,'Bitcoin yönü zayıf veya bilinmiyor'],[f!==null&&f<0.05,'Fonlama yüksek veya bilinmiyor'],[h.score===null||h.score>=0,'Haberler olumsuz'],[bt.n>=15&&bt.avg>0.1,'Geçmiş test zayıf veya işlem sayısı az']];
+   const no=checks.filter(c=>!c[0]).map(c=>c[1]),v=!no.length?['İzlemeye değer','up']:no.length<3?['Bekle','mu']:['Uzak dur','dn'];
+   $('v').innerHTML=`<div class="r ${a.pump.on?'pump':''}"><span><b>${S}</b>${price}${a.pump.on?'<br><span class="tag">Pump sinyali</span>':''}</span><span class="s ${cls(a.score)}">${a.score}</span></div>
+<div class="r"><span><b class="${v[1]}" style="font-size:24px">${v[0]}</b><span class="mu">${no.join('<br>')||'Tüm kontroller geçti. Yine de kayıp mümkün.'}</span></span></div><canvas></canvas><div class="mu">Sarı: EMA20, mavi: EMA50</div>
+<h3>Bu sinyal geçmişte ne yaptı?</h3>`+(bt.n?row('İşlem sayısı','Puan 60+ olunca alış, son '+k.length+' mum',bt.n)+row('Kazanan oranı',bt.win+' kazanç, '+(bt.n-bt.win)+' kayıp','%'+(100*bt.win/bt.n).toFixed(0))+row('İşlem başı sonuç','Riske edilen paranın katı, komisyon dahil',bt.avg.toFixed(2),bt.avg>0?'up':'dn'):'<p class="mu">Test için yeterli veri yok.</p>')
++`<h3>İşlem planı (yalnız alış yönü)</h3><div class="bar"><label class="mu">Sermaye USDT<input inputmode="decimal" value="${cap}" onchange="setNum('c',this.value)"></label><label class="mu">Risk % (en çok 2)<input inputmode="decimal" value="${risk}" onchange="setNum('r',this.value)"></label></div><div id="plan"></div><h3>Piyasa</h3>`
++row('Süre puanları','15 dk, 1 saat, 4 saat',mt.map(x=>x??'-').join(' / '))+row('Fonlama oranı','Yüksekse alışlar kalabalık',f===null?'-':'%'+f.toFixed(4))+row('Açık pozisyon','24 saatlik değişim',o===null?'-':'%'+o.toFixed(1))
++a.items.map(i=>row(i[0],i[3],i[1]+'/'+i[2])).join('')+`<h3>Haber puanı: <span class="${ncls(h.score)}">${sign(h.score)}</span></h3>`+(h.list.map(card).join('')||'<p class="mu">Son 48 saatte ilgili haber bulunamadı.</p>');chart(k,a);plan()}
+  else if(page=='news'){await nw;if(id!=run)return;$('v').innerHTML=news.slice(0,40).map(card).join('')||'<p class="mu">Haber alınamadı. İnternetini kontrol edip Haberler düğmesine tekrar dokun.</p>'}
+  else{const t=await loadCoins();
+   const res=await Promise.allSettled(t.map(async c=>{const k=await get(`klines?symbol=${c.symbol}&interval=${tf}&limit=200`);return k.length<60?null:analyze(k)}));
+   const btc=await btcUp().catch(()=>null);await nw;if(id!=run)return;
+   const rows=t.map((c,i)=>({c,a:res[i].value,h:newsFor(c.symbol).score})).sort((x,y)=>(y.a?.pump.on||0)-(x.a?.pump.on||0)||(y.a?.score??-1)-(x.a?.score??-1));
+   const bad=res.filter(r=>r.status=='rejected').length;if(bad)note=`. ${bad} coin alınamadı`;
+   $('v').innerHTML=(btc===null?'':`<div class="r"><b class="${btc?'up':'dn'}">${btc?'Bitcoin yukarı yönde':'Bitcoin zayıf: alışta risk yüksek'}</b></div>`)+rows.map(({c,a,h})=>{const big=+c.priceChangePercent>=20,p=a?.pump.on;return`<div class="r ${p||big?'pump':''}" onclick="go('${c.symbol}')"><span><b>${c.symbol}</b><span class="mu">${+c.lastPrice} </span><span class="${c.priceChangePercent>=0?'up':'dn'}">%${(+c.priceChangePercent).toFixed(2)}</span>${p?'<br><span class="tag">Pump sinyali</span>':big?'<br><span class="tag">24 saatte %20+ yükseldi</span>':''}</span><span class="n mu">Haber<br><b class="${ncls(h)}">${sign(h)}</b></span><span class="s ${cls(a?.score)}">${a?.score??'-'}</span></div>`}).join('')}
+  $('st').textContent='Güncellendi: '+new Date().toLocaleTimeString('tr-TR')+note+(newsAt?'':'. Haberler alınamadı')}
+ catch(e){if(id==run)$('st').textContent='Veri alınamadı ('+e.message+'). Ekrandaki bilgiler eski olabilir; 30 saniye sonra yeniden denenecek.'}
+ finally{if(busy==id)busy=0}}
+function go(s){sym=s;$('v').innerHTML='';scrollTo(0,0);show()}
+function setTf(t){tf=t;$('v').innerHTML='';show()}
+function setPage(p){page=p;if(p=='news'&&!news.length)newsAt=0;go(null)}
+setInterval(()=>{if(!document.hidden&&!busy&&document.activeElement.tagName!='INPUT')show()},30000);show();
+</script></body></html>
