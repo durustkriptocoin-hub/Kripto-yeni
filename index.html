@@ -71,6 +71,46 @@ function analyze(k){
   ['RSI',R>70?5:R>=50?20:R>=30?8:10,20,R.toFixed(0)+(R>70?' aşırı alım':R<30?' aşırı satım':'')],
   ['Hacim',vr>1.2&&green?10:green?5:0,10,'Ortalamanın '+vr.toFixed(1)+' katı']];
  return{items,score:items.reduce((x,i)=>x+i[1],0),pump:pumpOf(k),e20:ema(k.map(x=>+x[4]),20),e50:ema(k.map(x=>+x[4]),50)}}
+const LIM={'15m':1.5,'1h':3,'4h':6};
+const sum=a=>a.reduce((x,y)=>x+y,0);
+function width(c,i){const w=c.slice(i-19,i+1),m=sum(w)/20;return Math.sqrt(sum(w.map(x=>(x-m)**2))/20)/m}
+/* yalnız kapanmış mumlar; btc: açılış zamanı -> kapanış */
+function prep(k,btc,oi=null,f=null){
+ const d=k.slice(-121,-1),c=d.map(x=>+x[4]),v=d.map(x=>+x[5]),n=c.length-1;if(n<60)return null;
+ const lim=LIM[tf],w=width(c,n);let below=0,all=0;
+ for(let i=Math.max(19,n-99);i<n;i++){all++;if(width(c,i)<w)below++}
+ const rank=below/all,va=sum(v.slice(-35,-5))/30,vr=va?sum(v.slice(-5))/5/va:0,m5=100*(c[n]/c[n-5]-1);
+ const a=atr(d),top=Math.max(...d.slice(-21,-1).map(x=>+x[2])),dist=a?(top-c[n])/a:99;
+ const b0=btc&&btc.get(d[n-24][0]),b1=btc&&btc.get(d[n][0]),rs=b0&&b1?100*(c[n]/c[n-24]-b1/b0):null;
+ const flat=Math.abs(m5)<=lim,oiFlat=Math.abs(100*(c[n]/c[n-12]-1))<=lim*1.5;
+ const items=[
+  ['Sıkışma',rank<=.2?25:rank<=.4?12:0,25,rank<=.4?'Fiyat dar aralıkta':'Aralık dar değil'],
+  ['Sessiz hacim artışı',flat?(vr>=1.3?20:vr>=1.1?10:0):0,20,'Hacim '+vr.toFixed(1)+' kat, fiyat %'+m5.toFixed(1)],
+  ['Açık pozisyon',oi!=null&&oiFlat?(oi>=5?20:oi>=2?10:0):0,20,oi==null?'Veri yok':'Son 12 mumda %'+oi.toFixed(1)],
+  ['Fonlama',f==null?0:f<=.01?10:f<=.03?5:0,10,f==null?'Veri yok':'%'+f.toFixed(4)],
+  ['Bitcoin’e göre güç',rs>0?10:0,10,rs==null?'Veri yok':'Fark %'+rs.toFixed(1)],
+  ['Kırılıma yakınlık',dist<0?0:dist<=1.5?15:dist<=3?7:0,15,dist<0?'Direnç zaten kırılmış':'Direnç '+fmt(top)]];
+ const moved=Math.abs(100*(c[n]/c[n-12]-1))>lim*2;
+ return{items,score:sum(items.map(i=>i[1])),moved,top}}
+/* sig(i): i. mum kapanınca alış var mı */
+function simulate(k,sig){let n=0,win=0,tot=0;
+ for(let i=200;i<k.length-2;i++){if(!sig(i))continue;
+  const d=atr(k.slice(i-20,i+1)),en=+k[i+1][1],st=en-1.5*d,tp=en+3*d;let ex=null,j=i+1;
+  for(;j<k.length-1;j++){if(+k[j][3]<=st){ex=Math.min(st,+k[j][1]);break}if(+k[j][2]>=tp){ex=tp;break}if(j-i>=24){ex=+k[j][4];break}}
+  if(ex===null||!d)break;const r=(ex-en-en*0.001)/(1.5*d);n++;tot+=r;if(r>0)win++;i=j}
+ return{n,win,avg:n?tot/n:0}}
+const prepTest=(k,btc)=>({sig:simulate(k,i=>{const p=prep(k.slice(i-120,i+2),btc);return p&&!p.moved&&p.score>=45}),
+ base:simulate(k,i=>i%12==0)});
+const closes=k=>new Map(k.map(x=>[x[0],+x[4]]));
+const oiChange=(S)=>fetchT(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${S}&period=${tf}&limit=13`,1).then(JSON.parse).then(o=>o.length>1?100*(o.at(-1).sumOpenInterest/o[0].sumOpenInterest-1):null).catch(()=>null);
+async function scanPrep(){
+ await loadCoins();
+ const [tick,prem,bk]=await Promise.all([get('ticker/24hr'),get('premiumIndex').catch(()=>[]),get(`klines?symbol=BTCUSDT&interval=${tf}&limit=200`)]);
+ const fund=new Map(prem.map(x=>[x.symbol,100*x.lastFundingRate])),btc=closes(bk);
+ const list=tick.filter(t=>coins.has(t.symbol)&&t.symbol!='BTCUSDT'&&+t.priceChangePercent<=8&&+t.priceChangePercent>=-10).sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,40);
+ const res=await Promise.allSettled(list.map(async c=>{const [k,oi]=await Promise.all([get(`klines?symbol=${c.symbol}&interval=${tf}&limit=200`),oiChange(c.symbol)]);
+  return{c,p:prep(k,btc,oi,fund.get(c.symbol)??null)}}));
+ return{bad:res.filter(r=>r.status=='rejected').length,rows:res.map(r=>r.value).filter(r=>r&&r.p&&!r.p.moved).sort((a,b)=>b.p.score-a.p.score)}}
 const cls=s=>s==null?'mu':s>=60?'up':s<=40?'dn':'mu';
 async function loadCoins(){
  if(!coins){const x=await get('exchangeInfo');coins=new Set(x.symbols.filter(s=>s.status=='TRADING'&&s.contractType=='PERPETUAL'&&s.quoteAsset=='USDT'&&(!s.underlyingType||s.underlyingType=='COIN')).map(s=>s.symbol))}
@@ -83,7 +123,16 @@ function chart(k,a){
  g.fillStyle='#a49fce';g.font='22px sans-serif';g.fillText(hi,10,22);g.fillText(lo,10,H-8)}
 const card=n=>`<a class="r" href="${esc(/^https:/.test(n.link)?n.link:'#')}"><span>${esc(n.title)}<br><span class="mu">${n.src}, ${new Date(n.time).toLocaleString('tr-TR')}</span></span><b class="${ncls(n.p)}">${sign(n.p*50)}</b></a>`;
 const btn=(on,label,act)=>`<button class="${on?'on':''}" onclick="${act}">${label}</button>`;
-function tabs(){$('tabs').innerHTML='<div class="bar">'+(sym?btn(0,'Geri','go(null)'):btn(page=='coin','Coinler',"setPage('coin')")+btn(page=='news','Haberler',"setPage('news')"))+'</div>'+(page=='news'&&!sym?'':'<div class="bar">'+[['15m','15 dk'],['1h','1 saat'],['4h','4 saat']].map(([t,l])=>btn(t==tf,l,`setTf('${t}')`)).join('')+'</div>')}
+function tabs(){$('tabs').innerHTML='<div class="bar">'+(sym?btn(0,'Geri','go(null)'):btn(page=='coin','Coinler',"setPage('coin')")+btn(page=='prep','Hazırlananlar',"setPage('prep')")+btn(page=='news','Haberler',"setPage('news')"))+'</div>'+(page=='news'&&!sym?'':'<div class="bar">'+[['15m','15 dk'],['1h','1 saat'],['4h','4 saat']].map(([t,l])=>btn(t==tf,l,`setTf('${t}')`)).join('')+'</div>')}
+async function prepDetail(id,S,k,f){
+ const [bk,oi]=await Promise.all([get(`klines?symbol=BTCUSDT&interval=${tf}&limit=1000`),oiChange(S)]);if(id!=run)return;
+ const btc=closes(bk),p=prep(k,btc,oi,f);if(!p)return;const t=prepTest(k,btc);
+ const line=(name,b)=>row(name,b.n+' işlem, kazanan %'+(b.n?(100*b.win/b.n).toFixed(0):'-'),b.n?b.avg.toFixed(2):'-',b.avg>0?'up':'dn');
+ const note=t.sig.n<15?'İşlem sayısı az, bu sonuca güvenme.':t.sig.avg>0&&t.sig.avg>t.base.avg?'Bu coinde sinyal geçmişte rastgele alıştan iyi sonuç verdi.':'Bu coinde sinyal geçmişte işe yaramadı.';
+ $('trend').innerHTML='';
+ $('prep').innerHTML=`<div class="r"><span><b>${p.moved?'Hareket başlamış':p.score>=60?'Yakından izle':'Henüz belirti zayıf'}</b><span class="mu">Kırılım seviyesi ${fmt(p.top)}</span></span><span class="s ${p.score>=60?'up':'mu'}">${p.score}</span></div>`
+ +p.items.map(i=>row(i[0],i[3],i[1]+'/'+i[2])).join('')+'<h3>Hazırlık sinyali geçmişte ne yaptı?</h3>'+line('Bu sinyal',t.sig)+line('Karşılaştırma: düzenli aralıkla alış',t.base)
+ +`<p class="mu">${note} Sağdaki sayı işlem başına, riske edilen paranın katıdır. Test yalnız fiyat ve hacme bakar; açık pozisyon ve fonlama dahil değildir.</p>`}
 async function show(){
  const id=++run;busy=id;tabs();$('st').textContent='Yükleniyor…';
  const nw=loadNews().catch(()=>{});
@@ -99,13 +148,15 @@ async function show(){
    last={price,d:atr(k.slice(0,-1))};
    const checks=[[a.score>=60,'Seçili süre puanı 60 altında'],[mt.every(x=>x>=60),'15 dk, 1 saat, 4 saat aynı yönde değil'],[btc===true,'Bitcoin yönü zayıf veya bilinmiyor'],[f!==null&&f<0.05,'Fonlama yüksek veya bilinmiyor'],[h.score===null||h.score>=0,'Haberler olumsuz'],[bt.n>=15&&bt.avg>0.1,'Geçmiş test zayıf veya işlem sayısı az']];
    const no=checks.filter(c=>!c[0]).map(c=>c[1]),v=!no.length?['İzlemeye değer','up']:no.length<3?['Bekle','mu']:['Uzak dur','dn'];
-   $('v').innerHTML=`<div class="r ${a.pump.on?'pump':''}"><span><b>${S}</b>${price}${a.pump.on?'<br><span class="tag">Pump sinyali</span>':''}</span><span class="s ${cls(a.score)}">${a.score}</span></div>
-<div class="r"><span><b class="${v[1]}" style="font-size:24px">${v[0]}</b><span class="mu">${no.join('<br>')||'Tüm kontroller geçti. Yine de kayıp mümkün.'}</span></span></div><canvas></canvas><div class="mu">Sarı: EMA20, mavi: EMA50</div>
-<h3>Bu sinyal geçmişte ne yaptı?</h3>`+(bt.n?row('İşlem sayısı','Puan 60+ olunca alış, son '+k.length+' mum',bt.n)+row('Kazanan oranı',bt.win+' kazanç, '+(bt.n-bt.win)+' kayıp','%'+(100*bt.win/bt.n).toFixed(0))+row('İşlem başı sonuç','Riske edilen paranın katı, komisyon dahil',bt.avg.toFixed(2),bt.avg>0?'up':'dn'):'<p class="mu">Test için yeterli veri yok.</p>')
+   $('v').innerHTML=(page=='prep'?'<div id="prep"><p class="mu">Hazırlık analizi yükleniyor…</p></div><div id="trend">':'<div>')+`<div class="r ${a.pump.on?'pump':''}"><span><b>${S}</b>${price}${a.pump.on?'<br><span class="tag">Pump sinyali</span>':''}</span><span class="s ${cls(a.score)}">${a.score}</span></div>
+<div class="r"><span><b class="${v[1]}" style="font-size:24px">${v[0]}</b><span class="mu">${no.join('<br>')||'Tüm kontroller geçti. Yine de kayıp mümkün.'}</span></span></div></div><canvas></canvas><div class="mu">Sarı: EMA20, mavi: EMA50</div>
+<div ${page=='prep'?'hidden':''}><h3>Bu sinyal geçmişte ne yaptı?</h3>`+(bt.n?row('İşlem sayısı','Puan 60+ olunca alış, son '+k.length+' mum',bt.n)+row('Kazanan oranı',bt.win+' kazanç, '+(bt.n-bt.win)+' kayıp','%'+(100*bt.win/bt.n).toFixed(0))+row('İşlem başı sonuç','Riske edilen paranın katı, komisyon dahil',bt.avg.toFixed(2),bt.avg>0?'up':'dn'):'<p class="mu">Test için yeterli veri yok.</p>')+'</div>'
 +`<h3>İşlem planı (yalnız alış yönü)</h3><div class="bar"><label class="mu">Sermaye USDT<input inputmode="decimal" value="${cap}" onchange="setNum('c',this.value)"></label><label class="mu">Risk % (en çok 2)<input inputmode="decimal" value="${risk}" onchange="setNum('r',this.value)"></label></div><div id="plan"></div><h3>Piyasa</h3>`
 +row('Süre puanları','15 dk, 1 saat, 4 saat',mt.map(x=>x??'-').join(' / '))+row('Fonlama oranı','Yüksekse alışlar kalabalık',f===null?'-':'%'+f.toFixed(4))+row('Açık pozisyon','24 saatlik değişim',o===null?'-':'%'+o.toFixed(1))
-+a.items.map(i=>row(i[0],i[3],i[1]+'/'+i[2])).join('')+`<h3>Haber puanı: <span class="${ncls(h.score)}">${sign(h.score)}</span></h3>`+(h.list.map(card).join('')||'<p class="mu">Son 48 saatte ilgili haber bulunamadı.</p>');chart(k,a);plan()}
++a.items.map(i=>row(i[0],i[3],i[1]+'/'+i[2])).join('')+`<h3>Haber puanı: <span class="${ncls(h.score)}">${sign(h.score)}</span></h3>`+(h.list.map(card).join('')||'<p class="mu">Son 48 saatte ilgili haber bulunamadı.</p>');chart(k,a);plan();if(page=='prep')await prepDetail(id,S,k,f)}
   else if(page=='news'){await nw;if(id!=run)return;$('v').innerHTML=news.slice(0,40).map(card).join('')||'<p class="mu">Haber alınamadı. İnternetini kontrol edip Haberler düğmesine tekrar dokun.</p>'}
+  else if(page=='prep'){const r=await scanPrep();if(id!=run)return;if(r.bad)note=`. ${r.bad} coin alınamadı`;
+   $('v').innerHTML='<p class="mu">Henüz sert hareket etmemiş coinler. Bu bir izleme listesidir, “al” listesi değildir. Puan 60 ve üstü: yakından izle.</p>'+(r.rows.map(({c,p})=>`<div class="r" onclick="go('${c.symbol}')"><span><b>${c.symbol}</b><span class="mu">${+c.lastPrice} </span><span class="${c.priceChangePercent>=0?'up':'dn'}">%${(+c.priceChangePercent).toFixed(2)}</span><br><span class="mu">${p.items.filter(i=>i[1]).map(i=>i[0]).join(', ')||'Belirti yok'}</span></span><span class="s ${p.score>=60?'up':'mu'}">${p.score}</span></div>`).join('')||'<p class="mu">Şu an koşullara uyan coin yok. Başka bir süre seç.</p>')}
   else{const t=await loadCoins();
    const res=await Promise.allSettled(t.map(async c=>{const k=await get(`klines?symbol=${c.symbol}&interval=${tf}&limit=200`);return k.length<60?null:analyze(k)}));
    const btc=await btcUp().catch(()=>null);await nw;if(id!=run)return;
