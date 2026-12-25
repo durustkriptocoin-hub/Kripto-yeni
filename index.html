@@ -13,8 +13,12 @@ button.on{background:linear-gradient(135deg,#ffcb47,#ff8a3d);color:#1a1030;borde
 .tag{display:inline-block;background:var(--hot);color:#fff;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:700;margin-top:4px}
 .s{min-width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:18px;border:3px solid currentColor}
 input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:10px;background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:10px;font:inherit}label{flex:1}h3{margin:18px 0 6px}.n{text-align:right;margin-left:auto}a{color:var(--tx);text-decoration:none}canvas{width:100%;height:300px;background:var(--card);border-radius:16px}
+.hd{border-radius:18px;padding:14px;margin:8px 0;border:1px solid currentColor;background:var(--card)}.hd b{font-size:24px;display:block}
+.dots i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--line);margin:6px 4px 0 0}
+#rd{height:auto;aspect-ratio:1}#al{position:fixed;left:12px;right:12px;top:12px;z-index:9}#al .r{border:2px solid var(--up);box-shadow:0 0 24px #35e0b088}
+.sg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:8px;font-size:12px}.sg b{font-size:13px}
 </style></head><body>
-<h1>Kripto Analiz</h1><div id="tabs"></div><p class="mu" id="st"></p><div id="v"></div>
+<h1>Kripto Analiz</h1><div id="al"></div><div id="tabs"></div><p class="mu" id="st"></p><div id="v"></div>
 <p class="mu">Puanlar ve pump sinyali yükselme garantisi ya da olasılığı değildir. Haber puanı başlıklardaki kelimelerden otomatik hesaplanır, yanılabilir. Yatırım tavsiyesi değildir.</p>
 <script>
 const API='https://fapi.binance.com/fapi/v1/',$=i=>document.getElementById(i);
@@ -91,7 +95,7 @@ function prep(k,btc,oi=null,f=null){
   ['Bitcoin’e göre güç',rs>0?10:0,10,rs==null?'Veri yok':'Fark %'+rs.toFixed(1)],
   ['Kırılıma yakınlık',dist<0?0:dist<=1.5?15:dist<=3?7:0,15,dist<0?'Direnç zaten kırılmış':'Direnç '+fmt(top)]];
  const moved=Math.abs(100*(c[n]/c[n-12]-1))>lim*2;
- return{items,score:sum(items.map(i=>i[1])),moved,top}}
+ return{items,score:sum(items.map(i=>i[1])),moved,top,a}}
 /* sig(i): i. mum kapanınca alış var mı */
 function simulate(k,sig){let n=0,win=0,tot=0;
  for(let i=200;i<k.length-2;i++){if(!sig(i))continue;
@@ -105,12 +109,13 @@ const closes=k=>new Map(k.map(x=>[x[0],+x[4]]));
 const oiChange=(S)=>fetchT(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${S}&period=${tf}&limit=13`,1).then(JSON.parse).then(o=>o.length>1?100*(o.at(-1).sumOpenInterest/o[0].sumOpenInterest-1):null).catch(()=>null);
 async function scanPrep(){
  await loadCoins();
- const [tick,prem,bk]=await Promise.all([get('ticker/24hr'),get('premiumIndex').catch(()=>[]),get(`klines?symbol=BTCUSDT&interval=${tf}&limit=200`)]);
+ const [tick,prem,bk]=await Promise.all([get('ticker/24hr'),get('premiumIndex').catch(()=>[]),get(`klines?symbol=BTCUSDT&interval=${tf}&limit=200`)]);follow(tick);
  const fund=new Map(prem.map(x=>[x.symbol,100*x.lastFundingRate])),btc=closes(bk);
- const list=tick.filter(t=>coins.has(t.symbol)&&t.symbol!='BTCUSDT'&&+t.priceChangePercent<=8&&+t.priceChangePercent>=-10).sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,40);
+ const list=tick.filter(t=>coins.has(t.symbol)&&t.symbol!='BTCUSDT'&&+t.priceChangePercent<=8&&+t.priceChangePercent>=-10&&+t.quoteVolume>=2e7).sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,40);
  const res=await Promise.allSettled(list.map(async c=>{const [k,oi]=await Promise.all([get(`klines?symbol=${c.symbol}&interval=${tf}&limit=200`),oiChange(c.symbol)]);
-  return{c,p:prep(k,btc,oi,fund.get(c.symbol)??null)}}));
- return{bad:res.filter(r=>r.status=='rejected').length,rows:res.map(r=>r.value).filter(r=>r&&r.p&&!r.p.moved).sort((a,b)=>b.p.score-a.p.score)}}
+  return{c,p:k.length<200?null:prep(k,btc,oi,fund.get(c.symbol)??null)}}));
+ const b=bk.slice(0,-1).map(x=>+x[4]),n=b.length-1,brake=100*(b[n]/b[n-4]-1)<-LIM[tf],ok=b[n]>ema(b,20)[n];
+ return{mood:brake?['Uzak dur','Bitcoin sert düşüyor, sinyaller kapalı','dn']:ok?['Uygun','Bitcoin kısa vadede güçlü','up']:['Dikkat','Bitcoin kısa vadede zayıf','mu'],brake,bad:res.filter(r=>r.status=='rejected').length,rows:res.map(r=>r.value).filter(r=>r&&r.p&&!r.p.moved).sort((a,b)=>b.p.score-a.p.score)}}
 const cls=s=>s==null?'mu':s>=60?'up':s<=40?'dn':'mu';
 async function loadCoins(){
  if(!coins){const x=await get('exchangeInfo');coins=new Set(x.symbols.filter(s=>s.status=='TRADING'&&s.contractType=='PERPETUAL'&&s.quoteAsset=='USDT'&&(!s.underlyingType||s.underlyingType=='COIN')).map(s=>s.symbol))}
@@ -120,6 +125,8 @@ function chart(k,a){
  const hi=Math.max(...d.map(x=>+x[2])),lo=Math.min(...d.map(x=>+x[3])),y=p=>30+(hi-p)/(hi-lo||1)*(H-60),w=W/d.length;
  d.forEach((x,i)=>{g.fillStyle=g.strokeStyle=+x[4]>=+x[1]?'#35e0b0':'#ff6b8b';let m=i*w+w/2;g.lineWidth=2;g.beginPath();g.moveTo(m,y(+x[2]));g.lineTo(m,y(+x[3]));g.stroke();g.fillRect(i*w+2,Math.min(y(+x[1]),y(+x[4])),w-4,Math.max(2,Math.abs(y(+x[1])-y(+x[4]))))});
  [[a.e20,'#ffcb47'],[a.e50,'#8ab4ff']].forEach(([e,col])=>{g.strokeStyle=col;g.lineWidth=3;g.beginPath();d.forEach((x,i)=>g[i?'lineTo':'moveTo'](i*w+w/2,y(e[o+i])));g.stroke()});
+ const mv=Math.max(...d.map(x=>+x[5]))||1;g.globalAlpha=.3;d.forEach((x,i)=>{g.fillStyle=+x[4]>=+x[1]?'#35e0b0':'#ff6b8b';const h=90*x[5]/mv;g.fillRect(i*w+2,H-h,w-4,h)});g.globalAlpha=1;
+ const L=levels(+k.at(-1)[4],atr(k.slice(0,-1)));[[L.sl,'#ff6b8b','Durdur'],[L.t1,'#35e0b0','Hedef 1'],[Math.max(...k.slice(-21,-1).map(x=>+x[2])),'#ffcb47','Kırılım']].forEach(([p,col,t])=>{if(p<lo||p>hi)return;g.strokeStyle=g.fillStyle=col;g.setLineDash([10,8]);g.beginPath();g.moveTo(0,y(p));g.lineTo(W,y(p));g.stroke();g.setLineDash([]);g.font='22px sans-serif';g.fillText(t,W-110,y(p)-6)});
  g.fillStyle='#a49fce';g.font='22px sans-serif';g.fillText(hi,10,22);g.fillText(lo,10,H-8)}
 const card=n=>`<a class="r" href="${esc(/^https:/.test(n.link)?n.link:'#')}"><span>${esc(n.title)}<br><span class="mu">${n.src}, ${new Date(n.time).toLocaleString('tr-TR')}</span></span><b class="${ncls(n.p)}">${sign(n.p*50)}</b></a>`;
 const btn=(on,label,act)=>`<button class="${on?'on':''}" onclick="${act}">${label}</button>`;
@@ -133,6 +140,32 @@ async function prepDetail(id,S,k,f){
  $('prep').innerHTML=`<div class="r"><span><b>${p.moved?'Hareket başlamış':p.score>=60?'Yakından izle':'Henüz belirti zayıf'}</b><span class="mu">Kırılım seviyesi ${fmt(p.top)}</span></span><span class="s ${p.score>=60?'up':'mu'}">${p.score}</span></div>`
  +p.items.map(i=>row(i[0],i[3],i[1]+'/'+i[2])).join('')+'<h3>Hazırlık sinyali geçmişte ne yaptı?</h3>'+line('Bu sinyal',t.sig)+line('Karşılaştırma: düzenli aralıkla alış',t.base)
  +`<p class="mu">${note} Sağdaki sayı işlem başına, riske edilen paranın katıdır. Test yalnız fiyat ve hacme bakar; açık pozisyon ve fonlama dahil değildir.</p>`}
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}},save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let log=load('log',[]),fav=load('fav',[]),lastScan=null,bulkRes={};
+const HOUR=36e5,levels=(e,a)=>({e,sl:e-1.5*a,t1:e+1.5*a,t2:e+3*a});
+const grid=l=>`<div class="sg"><span>Giriş<br><b>${fmt(l.e)}</b></span><span class="dn">Zarar durdur<br><b>${fmt(l.sl)}</b></span><span class="up">Hedef 1<br><b>${fmt(l.t1)}</b></span><span class="up">Hedef 2<br><b>${fmt(l.t2)}</b></span></div>`;
+function beep(){try{navigator.vibrate&&navigator.vibrate(300);const a=new AudioContext(),o=a.createOscillator();o.connect(a.destination);o.frequency.value=880;o.start();o.stop(a.currentTime+.3)}catch(e){}}
+function alarm(text,S){window.Android&&Android.bildir(S,text);$('al').innerHTML=`<div class="r" onclick="$('al').innerHTML='';setPage('prep');go('${S}')"><span><b>${S}</b><span class="mu">${text}</span></span></div>`;beep();setTimeout(()=>$('al').innerHTML='',8000)}
+function record(r){log=load('log',log);const now=Date.now();
+ r.rows.forEach(({c,p})=>{const price=+c.lastPrice,old=log.find(x=>x.s==c.symbol&&x.tf==tf&&now-x.at<4*HOUR);
+  if(old){if(!old.broke&&price>old.top){old.broke=1;alarm('Kırılım seviyesi geçildi',c.symbol)}}
+  else if(p.score>=60&&!r.brake){log.unshift({s:c.symbol,tf,at:now,top:p.top,score:p.score,...levels(price,p.a)});alarm('Yeni izleme sinyali, puan '+p.score,c.symbol)}});
+ log=log.slice(0,100);save('log',log)}
+/* uygulama açıkken 4 ve 24 saat sonraki fiyatı yazar */
+function follow(tick){log=load('log',log);const now=Date.now(),px=new Map(tick.map(t=>[t.symbol,+t.lastPrice]));
+ log.forEach(x=>[4,24].forEach(h=>{const age=now-x.at;if(x['r'+h]==null&&age>=h*HOUR&&age<(h+1)*HOUR&&px.has(x.s))x['r'+h]=100*(px.get(x.s)/x.e-1)}));save('log',log)}
+function logView(){const pc=v=>v==null?'-':'%'+v.toFixed(1);
+ return log.map(x=>`<div class="r"><span style="flex:1"><b>${x.s}</b><span class="mu">${new Date(x.at).toLocaleString('tr-TR')}, ${x.tf}, puan ${x.score}<br>4 saat: ${pc(x.r4)}, 24 saat: ${pc(x.r24)}</span>${grid(x)}</span></div>`).join('')||'<p class="mu">Henüz sinyal yok. 60 puanı geçen coinler buraya yazılır.</p>'}
+function radar(rows){const cv=$('rd');if(!cv||!cv.getContext)return;const W=cv.width=cv.height=700,g=cv.getContext('2d'),m=W/2;
+ g.strokeStyle='#322a6b';g.lineWidth=2;[100,200,320].forEach(r=>{g.beginPath();g.arc(m,m,r,0,7);g.stroke()});g.font='22px sans-serif';g.textAlign='center';
+ rows.slice(0,10).forEach(({c,p},i)=>{const a=i*2.4,r=40+(100-p.score)*4,x=m+r*Math.cos(a),y=m+r*Math.sin(a);g.fillStyle=p.score>=60?'#35e0b0':'#ffcb47';g.beginPath();g.arc(x,y,9,0,7);g.fill();g.fillStyle='#f3f1ff';g.fillText(base(c.symbol),x,y-14)})}
+const star=S=>{fav=fav.includes(S)?fav.filter(x=>x!=S):[...fav,S];save('fav',fav);show()};
+async function bulk(){const T=tf,put=h=>{bulkRes[T]=h;if(tf==T&&$('bulk'))$('bulk').innerHTML=h};if(!lastScan||bulkRes[T]=='Test ediliyor…')return;put('Test ediliyor…');
+ try{const bk=closes(await get(`klines?symbol=BTCUSDT&interval=${T}&limit=1000`)),t={sig:[0,0,0],base:[0,0,0]};
+  for(const {c} of lastScan.rows){const r=prepTest(await get(`klines?symbol=${c.symbol}&interval=${T}&limit=1000`),bk);for(const k in t){t[k][0]+=r[k].n;t[k][1]+=r[k].win;t[k][2]+=r[k].avg*r[k].n}}
+  const line=(name,[n,w,x])=>row(name,n+' işlem, kazanan %'+(n?(100*w/n).toFixed(0):'-'),n?(x/n).toFixed(2):'-',x>0?'up':'dn');
+  put(line('Sinyal',t.sig)+line('Düzenli aralıkla alış',t.base))}
+ catch(e){put('Test yapılamadı ('+e.message+'). Biraz sonra tekrar dene.')}}
 async function show(){
  const id=++run;busy=id;tabs();$('st').textContent='Yükleniyor…';
  const nw=loadNews().catch(()=>{});
@@ -156,7 +189,11 @@ async function show(){
 +a.items.map(i=>row(i[0],i[3],i[1]+'/'+i[2])).join('')+`<h3>Haber puanı: <span class="${ncls(h.score)}">${sign(h.score)}</span></h3>`+(h.list.map(card).join('')||'<p class="mu">Son 48 saatte ilgili haber bulunamadı.</p>');chart(k,a);plan();if(page=='prep')await prepDetail(id,S,k,f)}
   else if(page=='news'){await nw;if(id!=run)return;$('v').innerHTML=news.slice(0,40).map(card).join('')||'<p class="mu">Haber alınamadı. İnternetini kontrol edip Haberler düğmesine tekrar dokun.</p>'}
   else if(page=='prep'){const r=await scanPrep();if(id!=run)return;if(r.bad)note=`. ${r.bad} coin alınamadı`;
-   $('v').innerHTML='<p class="mu">Henüz sert hareket etmemiş coinler. Bu bir izleme listesidir, “al” listesi değildir. Puan 60 ve üstü: yakından izle.</p>'+(r.rows.map(({c,p})=>`<div class="r" onclick="go('${c.symbol}')"><span><b>${c.symbol}</b><span class="mu">${+c.lastPrice} </span><span class="${c.priceChangePercent>=0?'up':'dn'}">%${(+c.priceChangePercent).toFixed(2)}</span><br><span class="mu">${p.items.filter(i=>i[1]).map(i=>i[0]).join(', ')||'Belirti yok'}</span></span><span class="s ${p.score>=60?'up':'mu'}">${p.score}</span></div>`).join('')||'<p class="mu">Şu an koşullara uyan coin yok. Başka bir süre seç.</p>')}
+   lastScan=r;record(r);
+   const rows=[...r.rows].sort((a,b)=>fav.includes(b.c.symbol)-fav.includes(a.c.symbol));
+   $('v').innerHTML=`<div class="hd ${r.mood[2]}"><b>${r.mood[0]}</b><span class="mu">${r.mood[1]}</span></div>${window.Android?`<div class="bar"><button class="${Android.isBg()?'on':''}" onclick="Android.setBg(!Android.isBg());show()">Arka plan bildirimi: ${Android.isBg()?'açık':'kapalı'}</button></div>`:''}<canvas id="rd"></canvas><p class="mu">Merkeze yakın olan daha yüksek puanlı. Bu bir izleme listesidir, al listesi değildir.</p>`
+   +rows.map(({c,p})=>{const S=c.symbol,hot=p.score>=60&&!r.brake;return`<div class="r" onclick="go('${S}')"><span style="flex:1"><b><span onclick="event.stopPropagation();star('${S}')">${fav.includes(S)?'★':'☆'}</span> ${S}</b><span class="mu">${+c.lastPrice} </span><span class="${c.priceChangePercent>=0?'up':'dn'}">%${(+c.priceChangePercent).toFixed(2)}</span><div class="dots">${p.items.map(x=>`<i style="${x[1]==x[2]?'background:var(--up)':x[1]?'background:var(--gold)':''}" title="${x[0]}"></i>`).join('')}</div>${hot?grid(levels(+c.lastPrice,p.a)):''}</span><span class="s ${hot?'up':'mu'}">${p.score}</span></div>`}).join('')
+   +`<button onclick="bulk()" style="width:100%">Tüm listeyi geçmişte test et</button><div id="bulk">${bulkRes[tf]||''}</div><h3>Sinyal defteri</h3>`+logView();radar(r.rows)}
   else{const t=await loadCoins();
    const res=await Promise.allSettled(t.map(async c=>{const k=await get(`klines?symbol=${c.symbol}&interval=${tf}&limit=200`);return k.length<60?null:analyze(k)}));
    const btc=await btcUp().catch(()=>null);await nw;if(id!=run)return;
@@ -167,7 +204,9 @@ async function show(){
  catch(e){if(id==run)$('st').textContent='Veri alınamadı ('+e.message+'). Ekrandaki bilgiler eski olabilir; 30 saniye sonra yeniden denenecek.'}
  finally{if(busy==id)busy=0}}
 function go(s){sym=s;$('v').innerHTML='';scrollTo(0,0);show()}
-function setTf(t){tf=t;$('v').innerHTML='';show()}
+function setTf(t){tf=t;save('tf',t);$('v').innerHTML='';show()}
 function setPage(p){page=p;if(p=='news'&&!news.length)newsAt=0;go(null)}
-setInterval(()=>{if(!document.hidden&&!busy&&document.activeElement.tagName!='INPUT')show()},30000);show();
+window.bgScan=async()=>{tf=load('tf','1h');try{record(await scanPrep())}catch(e){}};
+tf=load('tf',tf);
+if(location.hash!='#bg'){setInterval(()=>{if(!document.hidden&&!busy&&document.activeElement.tagName!='INPUT')show()},30000);show()}
 </script></body></html>
